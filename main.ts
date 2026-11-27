@@ -457,26 +457,37 @@ function weighPlan(form, plan) {
   const raw = new Uint8Array(size);
   if (plan === 'block') blockFilter(form.samples, WIDTH, HEIGHT, form.bpp, raw);
   else fixedFilter(form.samples, WIDTH, HEIGHT, form.bpp, 4, raw);
-  return fileOfForm(form, raw);
+  const file = fileOfForm(form, raw);
+  if (DEBUG) console.error(`  candidate ct=${form.colourType} plan=${plan} bytes=${file.length}`);
+  return file;
 }
+
+const DEBUG = process.env.MAKEFUN_DEBUG === '1';
 
 // ---------------------------------------------------------------------------
 // Whole-image compression: candidate forms, each under the block plan (and
 // the fixed-Paeth plan for channel forms), smallest file wins.
 // ---------------------------------------------------------------------------
 
-function compressImage(rgba) {
+function compressImage(rgba, id) {
   const { opaque, grey, colours } = analyse(rgba);
   let best = null;
-  const keep = (file) => {
-    if (best === null || file.length < best.length) best = file;
+  let bestLabel = '';
+  const keep = (file, label) => {
+    if (best === null || file.length < best.length) {
+      best = file;
+      bestLabel = label;
+    }
   };
   if (colours !== null) {
     // Palette forms: luminance order and count order, both block-filtered.
     for (const order of ['luminance', 'count']) {
-      keep(weighPlan(paletteForm(rgba, colours, order), 'block'));
+      keep(weighPlan(paletteForm(rgba, colours, order), 'block'), `palette-${order}`);
     }
-    if (!grey) return best;
+    if (!grey) {
+      if (DEBUG) console.error(`${id}: winner ${bestLabel} bytes=${best.length}`);
+      return best;
+    }
     // Grey and few colours: the grey channel form may still win (no PLTE).
   }
   const key = opaque ? null : transparentKey(rgba, grey);
@@ -484,8 +495,9 @@ function compressImage(rgba) {
   if (grey) colourType = opaque || key !== null ? 0 : 4;
   else colourType = opaque || key !== null ? 2 : 6;
   const form = channelForm(rgba, grey, opaque, colourType);
-  keep(weighPlan(form, 'block'));
-  keep(weighPlan(form, 'paeth'));
+  keep(weighPlan(form, 'block'), `ct${colourType}-block`);
+  keep(weighPlan(form, 'paeth'), `ct${colourType}-paeth`);
+  if (DEBUG) console.error(`${id}: winner ${bestLabel} bytes=${best.length}`);
   return best;
 }
 
@@ -498,7 +510,7 @@ const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 for (const id of readdirSync(INPUT_DIR).sort()) {
   const rgba = decodePng(new Uint8Array(readFileSync(join(INPUT_DIR, id, 'image.png'))));
-  const file = compressImage(rgba);
+  const file = compressImage(rgba, id);
   mkdirSync(join(OUTPUT_DIR, id), { recursive: true });
   writeFileSync(join(OUTPUT_DIR, id, 'image.png'), file);
 }
